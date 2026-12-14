@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2b2118">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="caratula.webp">
+<title>Infinite Calm</title>
+<style>
+html,body{margin:0;height:100%;background:#2b2118;overflow:hidden}
+.fondo{position:fixed;inset:-40px;background:url(caratula.webp) center/cover;filter:blur(28px) brightness(.45)}
+main{position:relative;height:100%;height:100dvh;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:env(safe-area-inset-top) 0 calc(18px + env(safe-area-inset-bottom))}
+img{flex:0 1 auto;min-height:0;max-width:100%;object-fit:contain}
+button{flex:none;width:76px;height:76px;border-radius:50%;border:1px solid #f1e3c8aa;background:#f1e3c822;color:#f8eeda;cursor:pointer;display:grid;place-items:center}
+button:focus-visible{outline:3px solid #f8eeda;outline-offset:4px}
+svg{width:30px;height:30px;fill:currentColor}
+.stop,.on .play{display:none}.on .stop{display:block}
+p{position:fixed;bottom:2px;margin:0;color:#f8eeda;font:13px sans-serif}
+</style>
+</head>
+<body>
+<div class="fondo"></div>
+<main>
+  <img src="caratula.webp" alt="Infinite Calm, sala de meditación">
+  <button id="b" aria-label="Reproducir">
+    <svg class="play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+    <svg class="stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
+  </button>
+  <p id="aviso" role="status"></p>
+</main>
+<script>
+// ===== AJUSTES (se pueden cambiar) =====
+const FUNDIDO = 8;                  // segundos de fundido entre sonidos
+const PROB_SUPERPONER = 0.55;       // 0 = nunca se superponen, 1 = siempre
+const TROZO = [70, 200];            // de los audios largos suena un trozo de entre X e Y segundos
+const VOLUMEN = { Lands: .75, Mantra: .85, Sounds: .7 };
+// =======================================
+let lista, ctx, voces, sonando = false, sesion = 0, reloj, pantalla;
+const boton = document.getElementById('b'), aviso = document.getElementById('aviso');
+const azar = (a, b) => a + Math.random() * (b - a);
+const uno = x => x[Math.floor(Math.random() * x.length)];
+const leer = () => { try { return JSON.parse(localStorage.calm) || {}; } catch { return {}; } };
+const memoria = leer();
+memoria.usados ||= {}; memoria.parejas ||= [];
+
+const cargar = fetch('lista.json', { cache: 'no-cache' }).then(r => r.json()).then(l => lista = l)
+  .catch(() => aviso.textContent = 'No se pudo cargar la lista de sonidos. Recarga la página.');
+
+// Elige un sonido: no repite hasta agotar la carpeta y evita parejas ya oídas
+function elegir(carpeta, conQuien) {
+  const todos = lista[carpeta].map(f => carpeta + '/' + f);
+  let usados = memoria.usados[carpeta] || [];
+  let libres = todos.filter(t => !usados.includes(t));
+  if (!libres.length) { libres = todos.filter(t => t !== usados.at(-1)); usados = []; if (!libres.length) libres = todos; }
+  const nuevos = libres.filter(t => !memoria.parejas.includes([t, conQuien].sort().join('|')));
+  const t = uno(nuevos.length ? nuevos : libres);
+  memoria.usados[carpeta] = [...usados, t];
+  if (conQuien) memoria.parejas = [...memoria.parejas, [t, conQuien].sort().join('|')].slice(-3000);
+  try { localStorage.calm = JSON.stringify(memoria); } catch {}
+  return t;
+}
+const otraCarpeta = evitar => {
+  const c = Object.keys(lista).filter(k => lista[k].length);
+  const libres = c.filter(k => !evitar.includes(k));
+  return uno(libres.length ? libres : c);
+};
+
+function rampa(v, valor, seg) {
+  const g = v.gain.gain, t = ctx.currentTime;
+  g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(valor, t + seg);
+}
+function soltar(v) { v.el.pause(); v.libre = true; v.pista = null; }
+
+function tocar(tipo, carpeta, conQuien) {
+  const v = voces.find(x => x.libre);
+  if (!v) return;
+  const s = sesion, el = v.el;
+  Object.assign(v, { libre: false, listo: false, saliendo: false, tipo, carpeta, pista: elegir(carpeta, conQuien) });
+  v.gain.gain.cancelScheduledValues(0); v.gain.gain.value = 0;
+  el.onloadedmetadata = () => {
+    if (s !== sesion) return;
+    const d = el.duration, largo = Math.min(d, azar(...TROZO));
+    const inicio = d > TROZO[1] ? azar(0, d - largo) : 0;
+    const dura = d > TROZO[1] ? largo : d;
+    el.currentTime = inicio;
+    v.fin = inicio + dura; v.fundido = Math.min(FUNDIDO, dura / 3);
+    v.encima = tipo === 'base' && Math.random() < PROB_SUPERPONER ? inicio + azar(3, dura * .6) : null;
+    el.play().then(() => { if (s === sesion) { v.listo = true; rampa(v, VOLUMEN[carpeta] ?? .8, v.fundido); } }).catch(() => soltar(v));
+  };
+  el.onerror = () => { if (s === sesion && !v.libre) { soltar(v); if (tipo === 'base') setTimeout(() => s === sesion && tocar('base', otraCarpeta([carpeta])), 2000); } };
+  el.onended = () => avanzar(v);
+  el.ontimeupdate = revisar;
+  el.src = 'sonidos/' + v.pista.split('/').map(encodeURIComponent).join('/');
+}
+
+function avanzar(v) {
+  if (!sonando || v.libre) return;
+  const s = sesion, esBase = v.tipo === 'base' && !v.saliendo;
+  if (!v.saliendo) {
+    v.saliendo = true;
+    rampa(v, 0, v.fundido);
+    setTimeout(() => s === sesion && soltar(v), v.fundido * 1000 + 300);
+  }
+  if (v.el.ended) soltar(v);
+  if (esBase) {
+    const ocupadas = voces.filter(x => !x.libre && x.tipo === 'encima').map(x => x.carpeta);
+    tocar('base', otraCarpeta([v.carpeta, ...ocupadas]), v.pista || undefined);
+  }
+}
+
+function revisar() {
+  if (!sonando) return;
+  for (const v of voces) {
+    if (v.libre || !v.listo) continue;
+    if (v.el.paused && !v.el.ended && !v.saliendo) v.el.play().catch(() => {});
+    if (!v.saliendo && v.el.currentTime >= v.fin - v.fundido) avanzar(v);
+    else if (v.encima && v.el.currentTime >= v.encima) {
+      v.encima = null;
+      if (!voces.some(x => !x.libre && x.tipo === 'encima')) tocar('encima', otraCarpeta([v.carpeta]), v.pista);
+    }
+  }
+  // Red de seguridad: siempre tiene que haber un sonido principal
+  if (!voces.some(x => !x.libre && x.tipo === 'base' && !x.saliendo)) tocar('base', otraCarpeta([]));
+}
+
+// En iPhone cada reproductor debe activarse con el propio toque del botón
+function preparar() {
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const b = new Uint8Array(844), d = new DataView(b.buffer);
+  const txt = (p, s) => [...s].forEach((c, i) => b[p + i] = c.charCodeAt(0));
+  txt(0, 'RIFF'); d.setUint32(4, 836, true); txt(8, 'WAVEfmt '); d.setUint32(16, 16, true);
+  d.setUint16(20, 1, true); d.setUint16(22, 1, true); d.setUint32(24, 8000, true); d.setUint32(28, 8000, true);
+  d.setUint16(32, 1, true); d.setUint16(34, 8, true); txt(36, 'data'); d.setUint32(40, 800, true); b.fill(128, 44);
+  const silencio = URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+  voces = [0, 1, 2, 3].map(() => {
+    const el = new Audio(); el.preload = 'auto';
+    const gain = ctx.createGain();
+    ctx.createMediaElementSource(el).connect(gain).connect(ctx.destination);
+    el.src = silencio; el.play().catch(() => {});
+    return { el, gain, libre: true };
+  });
+}
+
+async function empezar() {
+  if (!lista) { await cargar; if (!lista) return; }
+  sonando = true; sesion++;
+  boton.classList.add('on'); boton.setAttribute('aria-label', 'Detener');
+  tocar('base', otraCarpeta([]));
+  reloj = setInterval(revisar, 500);
+  navigator.wakeLock?.request('screen').then(w => pantalla = w).catch(() => {});
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: 'Infinite Calm', artwork: [{ src: 'caratula.webp' }] });
+}
+function parar() {
+  sonando = false; const s = ++sesion;
+  clearInterval(reloj); pantalla?.release().catch(() => {});
+  boton.classList.remove('on'); boton.setAttribute('aria-label', 'Reproducir');
+  voces.forEach(v => { if (!v.libre) rampa(v, 0, 1); });
+  setTimeout(() => s === sesion && voces.forEach(soltar), 1100);
+}
+boton.onclick = () => {
+  if (sonando) return parar();
+  if (!ctx) preparar();
+  ctx.resume();
+  voces.forEach(soltarSiOcupada);
+  empezar();
+};
+function soltarSiOcupada(v) { if (v.pista) soltar(v); }
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && sonando) { ctx.resume(); navigator.wakeLock?.request('screen').then(w => pantalla = w).catch(() => {}); }
+});
+</script>
+</body>
+</html>
