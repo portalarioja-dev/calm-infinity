@@ -16,6 +16,9 @@ button{flex:none;width:76px;height:76px;border-radius:50%;border:1px solid #f1e3
 button:focus-visible{outline:3px solid #f8eeda;outline-offset:4px}
 svg{width:30px;height:30px;fill:currentColor}
 .stop,.on .play{display:none}.on .stop{display:block}
+a.video{flex:none;max-width:88%;text-align:center;line-height:1.25;margin-top:-6px;padding:8px 18px;border-radius:22px;border:1px solid #f1e3c855;background:#f1e3c814;color:#f8eeda;font:italic 16px Georgia,'Times New Roman',serif;text-decoration:none;display:inline-flex;align-items:center;gap:8px;letter-spacing:.3px}
+a.video svg{width:14px;height:14px;flex:none}
+a.video:focus-visible{outline:3px solid #f8eeda;outline-offset:3px}
 p{position:fixed;bottom:2px;margin:0;color:#f8eeda;font:13px sans-serif}
 </style>
 </head>
@@ -27,6 +30,9 @@ p{position:fixed;bottom:2px;margin:0;color:#f8eeda;font:13px sans-serif}
     <svg class="play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
     <svg class="stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>
   </button>
+  <a class="video" href="https://youtu.be/uFkxlnsh1-g" target="_blank" rel="noopener">
+    <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Ver Vídeo Voces Instrumentales. Ecos de Paz interior
+  </a>
   <p id="aviso" role="status"></p>
 </main>
 <script>
